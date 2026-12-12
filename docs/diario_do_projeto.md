@@ -20,7 +20,8 @@ projeto-logistica-ecommerce/
 │   ├── 02_create_analytics_layer.sql
 │   ├── 03_problema_01_sla.sql
 │   ├── 04_problema_02_regiao_estado.sql
-│   └── 05_problema_03_tendencia_mensal.sql
+│   ├── 05_problema_03_tendencia_mensal.sql
+│   └── 06_problema_04_aging_backlog.sql
 ├── python/
 ├── dashboard/
 ├── docs/
@@ -118,9 +119,43 @@ Validação: 517 linhas e 517 pedidos distintos (sem duplicação por JOIN). A s
 5. **Cautela com jan/2026:** a coorte parece melhor (51,3% vencido), mas é efeito de **dado censurado à direita**: 10 pedidos ainda estão dentro do prazo. Não é melhora real.
 6. A coorte de ago/2025 é a pior: 9,1% entregue, 100% das entregas atrasadas e 26,7% de cancelamento.
 
+### Problema 4: Aging do backlog e triagem por pagamento (`06_problema_04_aging_backlog.sql`)
+
+**Pergunta:** onde os 348 pedidos em andamento estão parados e há quanto tempo? Qual área da empresa deve agir primeiro?
+
+**Decisões metodológicas:**
+- Três lentes: **status** (4A), **faixas de idade** por status (4B) e **triagem por situação do pagamento** (4C).
+- Idade medida contra a data de referência (31/01/2026), nunca contra `CURRENT_DATE`.
+- A triagem por pagamento transforma o diagnóstico em **plano de ação**: cada grupo tem um dono e uma ação diferente.
+
+**Resultados por status (pedidos em andamento):**
+
+| Status | Pedidos | % | Valor (R$) | Idade média (dias) | % vencido |
+|---|---|---|---|---|---|
+| pendente | 94 | 27,0 | 2.073.213 | 175 | 95,7 |
+| confirmado | 81 | 23,3 | 1.792.359 | 174 | 96,3 |
+| em_separacao | 99 | 28,4 | 1.956.326 | 172 | 99,0 |
+| enviado | 74 | 21,3 | 1.659.511 | 192 | 97,3 |
+
+**Aging:** 0-30 dias: 30 pedidos; 31-90: 51; 91-180: 100; 181-270: 80; 271+: 87. Pedidos com mais de 90 dias: 267 (76,7%). Pedidos com mais de 180 dias: 167 (48%), R$ 3,65 mi.
+
+**Triagem por pagamento:**
+
+| Grupo | Pedidos | Valor (R$) | % valor | Ação |
+|---|---|---|---|---|
+| A. Pago, aguardando entrega | 277 | 5.807.108 | 77,6% | Prioridade 1: entregar ou reembolsar |
+| B. Pagamento pendente | 27 | 512.281 | 6,8% | Cobrança ou expiração |
+| C. Pagamento recusado/estornado | 44 | 1.162.020 | 15,5% | Candidatos a cancelamento |
+
+**Insights:**
+1. **Não há um gargalo único:** o backlog se distribui de forma quase uniforme entre os 4 status (21% a 28%), com idade média de 172 a 192 dias em todos. O processo trava em todas as etapas.
+2. **Enviado há 192 dias, em média, e nunca entregue:** 74 pedidos (R$ 1,66 mi). Ou foram extraviados, ou a confirmação de entrega não é registrada. Prioridade de investigação com a transportadora.
+3. **277 pedidos (R$ 5,81 mi) já foram pagos e não entregues:** é uma "dívida de entrega" com o cliente, o maior risco financeiro e de reputação.
+4. **44 pedidos "zumbis"** (pagamento recusado ou estornado, R$ 1,16 mi) continuam como pendentes e inflam o backlog. Um processo de expiração automática os removeria e deixaria os indicadores mais fiéis.
+5. O backlog é antigo: **77% tem mais de 90 dias**.
+
 ## Próximas etapas
 
-- Problema 4: aging do backlog por status
 - Problema 5: cancelamentos
 - Problema 6: frete
 - Problema 7: receita retida em cancelamentos
