@@ -21,7 +21,8 @@ projeto-logistica-ecommerce/
 │   ├── 03_problema_01_sla.sql
 │   ├── 04_problema_02_regiao_estado.sql
 │   ├── 05_problema_03_tendencia_mensal.sql
-│   └── 06_problema_04_aging_backlog.sql
+│   ├── 06_problema_04_aging_backlog.sql
+│   └── 07_problema_05_cancelamentos.sql
 ├── python/
 ├── dashboard/
 ├── docs/
@@ -154,9 +155,57 @@ Validação: 517 linhas e 517 pedidos distintos (sem duplicação por JOIN). A s
 4. **44 pedidos "zumbis"** (pagamento recusado ou estornado, R$ 1,16 mi) continuam como pendentes e inflam o backlog. Um processo de expiração automática os removeria e deixaria os indicadores mais fiéis.
 5. O backlog é antigo: **77% tem mais de 90 dias**.
 
+### Problema 5: Cancelamentos, sinal vs. ruído (`07_problema_05_cancelamentos.sql`)
+
+**Pergunta:** por que e onde cancelamos pedidos? Existe algum padrão real ou só variação aleatória?
+
+**Decisões metodológicas:**
+- Com amostras pequenas (30 a 130 pedidos por segmento), qualquer diferença "parece" um padrão. Antes de interpretar, é preciso medir quanto de variação o **acaso** explica.
+- **Gráfico de controle (p-chart)** para a série mensal: limite = média ± 3 desvios, com o desvio de cada mês dependendo do seu número de pedidos.
+- **Z-score por segmento** (varredura de hipóteses): |z| >= 3 = sinal forte; 2 <= |z| < 3 = indício; abaixo disso = ruído. Com ~22 segmentos testados, é esperado que 1 ou 2 cruzem 2 desvios só por acaso, por isso "indício" nunca é tratado como conclusão.
+- Base: todos os 517 pedidos (o cancelamento é o desfecho que queremos explicar).
+
+**Resultados:**
+- Taxa geral de cancelamento: **15,7%** (81 de 517), R$ 1,80 mi (16,2% do valor total).
+- **Nenhum mês foge do esperado.** Agosto/2025 (26,7%) está dentro do limite superior (31,9%): é ruído estatístico.
+- **Região, método de pagamento, valor do pedido e frete: tudo ruído** (|z| máximo = 1,80, cartão de crédito com 9,1% de cancelamento).
+- **Único sinal forte: situação do pagamento.**
+
+| Situação do pagamento | Pedidos | Cancelados | Taxa | z-score |
+|---|---|---|---|---|
+| aprovado | 382 | 17 | 4,5% | -6,03 |
+| pendente | 50 | 23 | 46,0% | 5,90 |
+| recusado | 44 | 17 | 38,6% | 4,19 |
+| estornado | 41 | 24 | 58,5% | 7,55 |
+
+**Destino dos pedidos com pagamento não aprovado (135 pedidos):**
+
+| Situação | Cancelados | Em andamento (parados) | Valor parado (R$) |
+|---|---|---|---|
+| pendente | 23 | 27 | 512.281 |
+| recusado | 17 | 27 | 652.040 |
+| estornado | 24 | 17 | 509.980 |
+
+**Insights:**
+1. **Cancelamento é um problema de pagamento, não de logística.** 79% dos cancelamentos (64 de 81) têm pagamento não aprovado, embora esses pedidos sejam só 26% do total. A taxa é ~10 vezes maior (47% vs. 4,5%).
+2. **O agosto "ruim" era ruído.** A coorte de agosto/2025 foi mal tratada em entregas (Problema 3), mas o pico de cancelamento é compatível com variação aleatória.
+3. **O processo não fecha o ciclo:** dos 135 pedidos com pagamento não aprovado, só 64 (47%) foram cancelados. Os outros **71 (R$ 1,67 mi) continuam em andamento**, são os "zumbis" e os "aguardando pagamento" do Problema 4. Falta uma regra de expiração.
+4. **Dos R$ 1,80 mi cancelados, só R$ 373 mil (20,7%) tiveram pagamento aprovado**: é o dinheiro realmente retido, que será detalhado no Problema 7.
+5. **Ressalva de causalidade:** o estorno é, em parte, consequência do cancelamento (o cliente cancela e o dinheiro volta). Já pagamento recusado e pendente são causas plausíveis. A base não tem a data do cancelamento, então a ordem exata dos eventos não pode ser comprovada.
+6. Testamos e descartamos como explicação: região, método de pagamento, faixa de valor e peso do frete.
+
+## Glossário técnico (conceitos usados, base para o roteiro de entrevista)
+
+- **Coorte:** grupo de itens com a mesma origem (ex.: pedidos de um mesmo mês), acompanhado até o desfecho.
+- **Viés de sobrevivência:** medir só quem "chegou até o fim" (pedidos entregues) e ignorar quem ficou pelo caminho.
+- **Dado censurado à direita:** coortes recentes ainda não tiveram tempo de ter o desfecho observado (ex.: pedidos de jan/2026 ainda dentro do prazo).
+- **Window functions:** cálculos sobre "janelas" de linhas sem colapsá-las (`SUM() OVER`, `AVG() OVER ROWS BETWEEN`, `NTILE`).
+- **Índice de exposição:** participação no problema dividida pela participação no volume (acima de 1 = pior que o proporcional).
+- **Gráfico de controle (p-chart) e z-score:** técnicas para distinguir variação normal (ruído) de sinal real.
+- **Flags de qualidade:** sinalizar anomalias em vez de deletar, preservando a rastreabilidade do dado bruto.
+
 ## Próximas etapas
 
-- Problema 5: cancelamentos
 - Problema 6: frete
 - Problema 7: receita retida em cancelamentos
 - Problema 8: estoque vs. demanda em aberto
