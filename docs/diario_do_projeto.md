@@ -22,7 +22,8 @@ projeto-logistica-ecommerce/
 │   ├── 04_problema_02_regiao_estado.sql
 │   ├── 05_problema_03_tendencia_mensal.sql
 │   ├── 06_problema_04_aging_backlog.sql
-│   └── 07_problema_05_cancelamentos.sql
+│   ├── 07_problema_05_cancelamentos.sql
+│   └── 08_problema_06_frete.sql
 ├── python/
 ├── dashboard/
 ├── docs/
@@ -194,6 +195,57 @@ Validação: 517 linhas e 517 pedidos distintos (sem duplicação por JOIN). A s
 5. **Ressalva de causalidade:** o estorno é, em parte, consequência do cancelamento (o cliente cancela e o dinheiro volta). Já pagamento recusado e pendente são causas plausíveis. A base não tem a data do cancelamento, então a ordem exata dos eventos não pode ser comprovada.
 6. Testamos e descartamos como explicação: região, método de pagamento, faixa de valor e peso do frete.
 
+### Problema 6: Frete (`08_problema_06_frete.sql`)
+
+**Pergunta:** o frete cobrado é coerente com a operação logística (valor, tamanho, prazo, região)?
+
+**Decisões metodológicas:**
+- Quatro consultas, cada uma responde uma sub-pergunta: (6A) como é a distribuição e quanto pesa no faturamento; (6B) o frete acompanha alguma variável; (6C) varia por região; (6D) é proporcional ao valor do pedido.
+- **Razão ponderada** (soma do frete ÷ soma do valor) em vez da média das razões por pedido: a média das razões é distorcida pelos pedidos pequenos (0,389% vs. 0,118% ponderado).
+- **Correlação de Pearson** com limite de ruído aproximado de 1,96/√n (≈ 0,086 para n = 517). Abaixo disso, a correlação não se distingue do acaso.
+- Para a região, o mesmo z-score do Problema 5, agora aplicado à **média** de uma variável contínua: z = (média do grupo − média geral) / (desvio geral / √n).
+
+**Resultados:**
+
+| Indicador | Valor |
+|---|---|
+| Frete mínimo / mediana / máximo | R$ 0,05 / R$ 26,06 / R$ 49,96 |
+| Q1 e Q3 | R$ 13,01 e R$ 37,15 |
+| Frete total | R$ 13.148,72 |
+| Faturamento total | R$ 11.141.237,50 |
+| **Frete como % do faturamento** | **0,118%** |
+| Ticket médio | R$ 21.549,78 |
+| Outliers (IQR, limite R$ 73,36) | 0 |
+
+| Variável | Correlação com o frete | Limite de ruído | Leitura |
+|---|---|---|---|
+| valor_total | 0,008 | 0,086 | Ruído |
+| qtd_unidades | 0,012 | 0,086 | Ruído |
+| prazo_prometido_dias | 0,057 | 0,086 | Ruído |
+
+| Região | Frete médio (R$) | z-score | Leitura |
+|---|---|---|---|
+| Nordeste | 26,14 | 0,68 | Ruído |
+| Centro-Oeste | 25,65 | 0,13 | Ruído |
+| Sul | 25,65 | 0,12 | Ruído |
+| Norte | 24,75 | -0,52 | Ruído |
+| Sudeste | 24,45 | -0,62 | Ruído |
+
+| Faixa de valor do pedido | Pedidos | Frete médio (R$) | Frete % do valor (ponderado) | Vezes vs. menor peso |
+|---|---|---|---|---|
+| até R$ 2 mil | 28 | 21,90 | 2,336% | 37,8 |
+| R$ 2 mil a 10 mil | 102 | 25,83 | 0,436% | 7,0 |
+| R$ 10 mil a 30 mil | 256 | 25,57 | 0,129% | 2,1 |
+| acima de R$ 30 mil | 131 | 25,60 | 0,062% | 1,0 |
+
+**Insights:**
+1. **O frete não segue nenhum direcionador logístico.** A distribuição é praticamente uniforme entre R$ 0 e R$ 50 (quartis em 13, 26 e 37) e não tem relação com valor, unidades, prazo prometido ou região.
+2. **O frete não "compra" velocidade:** a correlação com o prazo prometido é de 0,057, dentro do ruído.
+3. **Peso financeiro irrelevante:** 0,118% do faturamento. Mesmo sem dados de custo, um frete médio de R$ 25 para um ticket de R$ 21,5 mil indica que o frete não é uma alavanca de receita nem de controle de demanda.
+4. **O frete é regressivo:** pedidos até R$ 2 mil pagam 2,34% de frete; pedidos acima de R$ 30 mil, 0,06%. O pedido pequeno suporta um peso proporcional ~38 vezes maior.
+5. **Corrige a hipótese do Problema 5:** o peso do frete no pedido não explica cancelamentos (todas as faixas ficaram em ruído).
+6. **Limitação:** sem custo logístico real, não é possível afirmar se o frete cobre o custo da entrega. Esse é o dado a solicitar à operação para uma análise de margem logística.
+
 ## Glossário técnico (conceitos usados, base para o roteiro de entrevista)
 
 - **Coorte:** grupo de itens com a mesma origem (ex.: pedidos de um mesmo mês), acompanhado até o desfecho.
@@ -203,12 +255,45 @@ Validação: 517 linhas e 517 pedidos distintos (sem duplicação por JOIN). A s
 - **Índice de exposição:** participação no problema dividida pela participação no volume (acima de 1 = pior que o proporcional).
 - **Gráfico de controle (p-chart) e z-score:** técnicas para distinguir variação normal (ruído) de sinal real.
 - **Flags de qualidade:** sinalizar anomalias em vez de deletar, preservando a rastreabilidade do dado bruto.
+- **Correlação de Pearson e limite de ruído:** mede a relação linear entre duas variáveis (-1 a 1). Com n observações, valores abaixo de ~1,96/√n não se distinguem do acaso.
+- **Média das razões vs. razão das somas (ponderada):** a média das razões dá o mesmo peso a pedidos pequenos e grandes; a razão ponderada reflete o impacto financeiro real.
+- **IQR (intervalo interquartil):** Q3 − Q1. São considerados outliers os valores acima de Q3 + 1,5×IQR ou abaixo de Q1 − 1,5×IQR.
+- **Regressividade:** quando o peso relativo de uma cobrança diminui à medida que a base aumenta (ex.: frete fixo sobre pedidos de valores diferentes).
 
-## Próximas etapas
+## Limitações e observações sobre o dado
 
-- Problema 6: frete
-- Problema 7: receita retida em cancelamentos
-- Problema 8: estoque vs. demanda em aberto
-- Problemas 9 a 11 (Python): atraso vs. avaliação, outliers, modelo preditivo
-- Dashboard no Looker Studio
-- README final
+- **Sem custo logístico real:** impede análise de margem de frete.
+- **Sem transportadora, centro de distribuição, peso ou data de despacho:** limita a análise de causas operacionais.
+- **`avaliacoes` não tem `pedido_id`:** a relação entre atraso e satisfação só pode ser medida no nível do cliente.
+- **Sem data de cancelamento:** não é possível comprovar a ordem dos eventos entre pagamento e cancelamento.
+- **Amostra pequena de entregas (88):** análises por estado exigem cautela, por isso usamos região e testes de sinal vs. ruído.
+- **Natureza do dataset:** o ticket médio de R$ 21,5 mil e o frete aproximadamente uniforme sugerem dados fictícios (gerados para fins didáticos). O README deve declarar isso de forma transparente: o objetivo do projeto é demonstrar **método analítico**, e os números não representam uma operação real.
+
+## Próximas etapas (plano até o final do projeto)
+
+### Fase A: fechar os problemas em SQL
+- **Problema 7: Receita retida e exposição financeira.** Consolidar o risco em dinheiro: cancelados com pagamento aprovado (R$ 373 mil, reembolso devido), "dívida de entrega" (R$ 5,81 mi) e zumbis (R$ 1,67 mi). Reconciliar tudo com os Problemas 4 e 5.
+- **Problema 8: Estoque vs. demanda em aberto.** Se destravássemos o backlog hoje, haveria produto? Demanda dos pedidos em andamento por produto e categoria vs. `produtos.estoque`, cobertura, produtos inativos em pedidos abertos.
+
+### Fase B: Python
+- Ambiente (`requirements.txt`, `.env`), conexão com o PostgreSQL (SQLAlchemy + psycopg2), carga da view em pandas.
+- **Problema 9:** atraso vs. avaliações (nível cliente).
+- **Problema 10:** distribuição de prazos e outliers.
+- **Problema 11 (opcional):** modelo simples de previsão de atraso, com foco nas limitações da amostra.
+- Notebooks documentados e figuras exportadas para o README.
+
+### Fase C: Looker Studio
+- Decidir a forma de conexão (CSV/Google Sheets ou PostgreSQL na nuvem).
+- Três páginas: visão executiva, geografia e backlog/plano de ação.
+- Prints e link público no README.
+
+### Fase D: documentação final (prioridade máxima)
+- `README.md` completo (contexto, perguntas, arquitetura, insights, como reproduzir).
+- `docs/dicionario_de_dados.md`, `docs/qualidade_dos_dados.md`, `docs/metodologia_estatistica.md`, `docs/catalogo_de_insights.md`, `docs/decisoes_de_projeto.md`, `docs/glossario.md`.
+- `docs/guia_de_entrevista.md`: perguntas e respostas por problema, para estudo.
+- Diagramas: modelo entidade-relacionamento e arquitetura (raw → analytics → dashboard).
+
+### Fase E: revisão e publicação
+- Checklist de qualidade (reprodutibilidade, links, ortografia, números reconciliados).
+- Releases/tags no GitHub, tópicos, descrição e fixação no perfil.
+- Pitch de 2 minutos e roteiro de apresentação.
