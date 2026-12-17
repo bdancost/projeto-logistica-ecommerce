@@ -23,7 +23,8 @@ projeto-logistica-ecommerce/
 │   ├── 05_problema_03_tendencia_mensal.sql
 │   ├── 06_problema_04_aging_backlog.sql
 │   ├── 07_problema_05_cancelamentos.sql
-│   └── 08_problema_06_frete.sql
+│   ├── 08_problema_06_frete.sql
+│   └── 09_problema_07_exposicao_financeira.sql
 ├── python/
 ├── dashboard/
 ├── docs/
@@ -246,6 +247,57 @@ Validação: 517 linhas e 517 pedidos distintos (sem duplicação por JOIN). A s
 5. **Corrige a hipótese do Problema 5:** o peso do frete no pedido não explica cancelamentos (todas as faixas ficaram em ruído).
 6. **Limitação:** sem custo logístico real, não é possível afirmar se o frete cobre o custo da entrega. Esse é o dado a solicitar à operação para uma análise de margem logística.
 
+### Problema 7: Receita retida e exposição financeira (`09_problema_07_exposicao_financeira.sql`)
+
+**Pergunta:** quanto dinheiro está em risco, de que tipo e por onde começar a agir?
+
+**Decisões metodológicas:**
+- **Classificação exaustiva e mutuamente exclusiva (MECE):** cada um dos 517 pedidos cai em exatamente uma de 7 classes, combinando o desfecho (concluído, em andamento, cancelado) com a situação do pagamento. Com isso, o total fecha com a base (517 pedidos, R$ 11.141.237,50), o que **reconcilia** o Problema 7 com os Problemas 1, 4 e 5.
+- **Dinheiro em caixa vs. valor de carteira:** um pedido só representa dinheiro recebido se o pagamento foi aprovado. Pedidos com pagamento pendente, recusado ou estornado inflam a "carteira" sem gerar caixa.
+- **Ordem do `CASE`:** o primeiro `WHEN` verdadeiro vale, então a ordem define a classificação (a classe 5 "cancelado" captura apenas o que sobrou depois das classes 3 e 4).
+- **`ROLLUP` com `GROUPING`:** gera a linha de total na mesma consulta e permite identificá-la.
+- **Idade do dinheiro:** medida pela data do pagamento (que ocorre 0 a 1 dia após o pedido, por isso é coerente com o aging do Problema 4).
+- **Premissa explícita:** 120 dias como referência de contestação em cartão; valor a validar com o financeiro.
+
+**Mapa financeiro (7A):**
+
+| Classe | Dinheiro em caixa | Pedidos | Valor (R$) | % do valor |
+|---|---|---|---|---|
+| 1. Receita realizada (entregue e pago) | Sim | 88 | 1.858.879,30 | 16,7% |
+| 2. Dívida de entrega (pago, não entregue) | Sim | 277 | 5.807.108,00 | 52,1% |
+| 3. Reembolso devido (cancelado, pago) | Sim | 17 | 372.633,84 | 3,3% |
+| 4. Já devolvido (cancelado e estornado) | Não | 24 | 536.624,89 | 4,8% |
+| 5. Nunca cobrado (cancelado) | Não | 40 | 891.690,31 | 8,0% |
+| 6. A cobrar (em andamento, pagamento pendente) | Não | 27 | 512.280,91 | 4,6% |
+| 7. Pedido zumbi (em andamento, recusado/estornado) | Não | 44 | 1.162.020,25 | 10,4% |
+| **TOTAL** | | **517** | **11.141.237,50** | **100%** |
+
+**Caixa recebido (7B), R$ 8.038.621,14 em 382 pedidos com pagamento aprovado:** 72,2% em pedidos em andamento (R$ 5.807.108,00), 23,1% em pedidos concluídos (R$ 1.858.879,30) e 4,6% em pedidos cancelados (R$ 372.633,84).
+
+**Idade do dinheiro pago e não entregue (7C):**
+
+| Tempo desde o pagamento | Pedidos | Valor (R$) | % | Em cartão (R$) |
+|---|---|---|---|---|
+| até 30 dias | 24 | 538.370,49 | 9,3 | 237.779,14 |
+| 31 a 90 dias | 36 | 645.307,64 | 11,1 | 243.203,92 |
+| 91 a 120 dias | 27 | 603.190,33 | 10,4 | 275.805,48 |
+| 121 a 180 dias | 52 | 1.074.025,56 | 18,5 | 650.465,31 |
+| mais de 180 dias | 138 | 2.946.213,98 | 50,7 | 1.283.695,94 |
+
+**Fila de priorização (7D):** os 28 maiores pedidos pagos e não entregues (10% dos 277) somam R$ 1,37 mi, ou 23,7% do valor. Destes, 22 foram pagos há mais de 120 dias.
+
+**Insights:**
+1. **Só 16,7% do valor dos pedidos virou receita entregue** (R$ 1,86 mi de R$ 11,14 mi). A "carteira" é majoritariamente promessa.
+2. **O passivo com clientes é de R$ 6,18 mi** (dívida de entrega + reembolso devido), equivalente a 76,9% do caixa recebido.
+3. **Do caixa recebido, apenas 23,1% corresponde a pedido entregue.**
+4. **O dinheiro retido é antigo:** 69,2% (R$ 4,02 mi, 190 pedidos) foi pago há mais de 120 dias, e 50,7% (R$ 2,95 mi) há mais de 180 dias.
+5. **Pagamentos em cartão somam R$ 2,69 mi (46,3%)** do dinheiro pago e não entregue, sujeitos a contestação. Os prazos variam por bandeira e emissor e devem ser validados com o financeiro.
+6. **R$ 372,6 mil de reembolsos são devidos de forma inequívoca** (17 pedidos cancelados com pagamento aprovado). É a ação mais simples e de menor risco.
+7. **R$ 1,67 mi (71 pedidos, 15% do valor)** são pedidos sem dinheiro em caixa (classes 6 e 7) que inflam a carteira. Uma regra de expiração limparia o indicador.
+8. **A fila de priorização tem limite:** ordenar só por valor coloca no topo o pedido 501, pago há 8 dias. Em produção, a prioridade deve combinar valor e tempo de espera (ex.: valor × dias), e a escolha do critério é uma decisão de negócio.
+
+**Recomendação:** (1) reembolsar ou concluir a entrega dos 28 pedidos da fila, começando pelos mais antigos; (2) reembolsar imediatamente os R$ 372,6 mil já devidos; (3) expirar os 71 pedidos sem pagamento aprovado; (4) adotar "receita realizada ÷ valor dos pedidos" (hoje 16,7%) como indicador-chave de saúde da operação.
+
 ## Glossário técnico (conceitos usados, base para o roteiro de entrevista)
 
 - **Coorte:** grupo de itens com a mesma origem (ex.: pedidos de um mesmo mês), acompanhado até o desfecho.
@@ -259,6 +311,12 @@ Validação: 517 linhas e 517 pedidos distintos (sem duplicação por JOIN). A s
 - **Média das razões vs. razão das somas (ponderada):** a média das razões dá o mesmo peso a pedidos pequenos e grandes; a razão ponderada reflete o impacto financeiro real.
 - **IQR (intervalo interquartil):** Q3 − Q1. São considerados outliers os valores acima de Q3 + 1,5×IQR ou abaixo de Q1 − 1,5×IQR.
 - **Regressividade:** quando o peso relativo de uma cobrança diminui à medida que a base aumenta (ex.: frete fixo sobre pedidos de valores diferentes).
+- **Classificação MECE (mutuamente exclusiva e coletivamente exaustiva):** cada registro pertence a uma única categoria e nenhuma fica de fora, o que permite reconciliar o total.
+- **Reconciliação:** conferir que a soma das partes fecha com o total e com as análises anteriores.
+- **`ROLLUP` e `GROUPING`:** `ROLLUP` gera subtotais e total geral na mesma consulta; `GROUPING()` identifica as linhas de total.
+- **Caixa vs. carteira:** caixa é o dinheiro efetivamente recebido (pagamento aprovado); carteira é o valor dos pedidos, que inclui promessas ainda sem entrega ou sem pagamento.
+- **Passivo com cliente:** obrigação de entregar o produto ou devolver o dinheiro.
+- **Chargeback (contestação):** o cliente contesta a cobrança no cartão; o prazo varia por bandeira e emissor.
 
 ## Limitações e observações sobre o dado
 
@@ -272,7 +330,6 @@ Validação: 517 linhas e 517 pedidos distintos (sem duplicação por JOIN). A s
 ## Próximas etapas (plano até o final do projeto)
 
 ### Fase A: fechar os problemas em SQL
-- **Problema 7: Receita retida e exposição financeira.** Consolidar o risco em dinheiro: cancelados com pagamento aprovado (R$ 373 mil, reembolso devido), "dívida de entrega" (R$ 5,81 mi) e zumbis (R$ 1,67 mi). Reconciliar tudo com os Problemas 4 e 5.
 - **Problema 8: Estoque vs. demanda em aberto.** Se destravássemos o backlog hoje, haveria produto? Demanda dos pedidos em andamento por produto e categoria vs. `produtos.estoque`, cobertura, produtos inativos em pedidos abertos.
 
 ### Fase B: Python
