@@ -24,7 +24,8 @@ projeto-logistica-ecommerce/
 │   ├── 06_problema_04_aging_backlog.sql
 │   ├── 07_problema_05_cancelamentos.sql
 │   ├── 08_problema_06_frete.sql
-│   └── 09_problema_07_exposicao_financeira.sql
+│   ├── 09_problema_07_exposicao_financeira.sql
+│   └── 10_problema_08_estoque_vs_demanda.sql
 ├── python/
 ├── dashboard/
 ├── docs/
@@ -298,6 +299,57 @@ Validação: 517 linhas e 517 pedidos distintos (sem duplicação por JOIN). A s
 
 **Recomendação:** (1) reembolsar ou concluir a entrega dos 28 pedidos da fila, começando pelos mais antigos; (2) reembolsar imediatamente os R$ 372,6 mil já devidos; (3) expirar os 71 pedidos sem pagamento aprovado; (4) adotar "receita realizada ÷ valor dos pedidos" (hoje 16,7%) como indicador-chave de saúde da operação.
 
+### Problema 8: Estoque vs. demanda em aberto (`10_problema_08_estoque_vs_demanda.sql`)
+
+**Pergunta:** se destravássemos o backlog hoje, haveria produto para entregar? O gargalo é de suprimentos ou de processo?
+
+**Decisões metodológicas:**
+- **Demanda a atender (cenário base):** pedidos com pagamento aprovado nos status `pendente`, `confirmado` e `em_separacao` (203 pedidos, 1.742 unidades). Os pedidos `enviado` ficam de fora porque já saíram do armazém e, presumivelmente, já baixaram o estoque (premissa documentada).
+- **Três cenários (análise de sensibilidade):** base; todos os pagos (inclui enviados); pior caso (todos em andamento). Se a conclusão se mantém nos três, ela é robusta.
+- **Cobertura = estoque ÷ demanda** por produto (acima de 1 = estoque suficiente).
+- **Alocação em ordem de chegada (FIFO):** soma acumulada da demanda por produto, ordenada por data do pedido. Um item é coberto se a demanda acumulada até ele não passa do estoque. Um pedido só é atendível se **todos** os seus itens estão cobertos.
+- **Nova view `analytics.vw_alocacao_estoque`** (1 linha por item a atender), reutilizável no Python e no Looker Studio.
+- **Premissas:** o campo `estoque` representa o saldo físico na data de referência e a prioridade de atendimento é a ordem de chegada do pedido.
+
+**Resultados (8A, cenários):**
+
+| Cenário | Pedidos | Unidades | Cobertura geral | Produtos em déficit | Déficit (unid.) | % da demanda |
+|---|---|---|---|---|---|---|
+| 1. Base: pagos e ainda no armazém | 203 | 1.742 | 7,5x | 2 | 17 | 0,98% |
+| 2. Todos os pagos (inclui enviados) | 277 | 2.358 | 5,6x | 2 | 60 | 2,54% |
+| 3. Pior caso: todos em andamento | 348 | 3.025 | 4,3x | 3 | 93 | 3,07% |
+
+**Produtos mais pressionados (8B, cenário base):** Guarda-Roupa 4 Portas (estoque 14, demanda 30, cobertura 0,47x, déficit 16 unidades) e GPS Automotivo Premium (estoque 33, demanda 34, cobertura 0,97x, déficit 1 unidade). Todos os demais têm cobertura acima de 1,4x.
+
+**Alocação FIFO (8C):**
+
+| Situação | Pedidos | % | Valor (R$) | % valor |
+|---|---|---|---|---|
+| Atendível com o estoque atual | 196 | 96,6% | 3.995.359,76 | 96,3% |
+| Bloqueado por falta de estoque | 7 | 3,4% | 152.237,24 | 3,7% |
+
+**Itens bloqueados (8D):** 6 pedidos do Guarda-Roupa 4 Portas (363, 29, 257, 140, 355 e 94) e 1 pedido do GPS Automotivo Premium (240).
+
+**Produtos inativos em pedidos a atender (8E):** 66 pedidos (32,5% dos 203), 6 produtos, 231 unidades e R$ 485.129,01 em itens. Estante Lite (16 pedidos, R$ 144.896,92), Sofá 2 Lugares Premium (8 pedidos, R$ 130.776,60) e Rack para TV Basic (15 pedidos, R$ 83.122,32) concentram a maior parte.
+
+**Insights:**
+1. **O estoque não é o gargalo.** A cobertura é de 7,5x no cenário base e de 4,3x no pior caso, e o déficit nunca passa de 3,1% da demanda. A demanda aberta consome só ~13% do estoque disponível.
+2. **96,6% dos pedidos (R$ 4,00 mi) podem ser enviados hoje** com o estoque atual. Combinado com os Problemas 3 e 4, o gargalo está em **separação e expedição** (capacidade de ~19% do fluxo de entrada), e não em compra de produto.
+3. **Um único produto explica quase todo o déficit:** Guarda-Roupa 4 Portas, com 16 das 17 unidades faltantes. A ação de Compras é pontual: repor 16 unidades.
+4. **Falha de controle de processo:** 3 dos 7 pedidos bloqueados (140, 355 e 240) já estão em `em_separacao` sem saldo suficiente para cobri-los. O status do pedido não está atrelado à reserva de estoque (ou o saldo do sistema está desatualizado). Em ambos os casos, é um achado de governança.
+5. **Conflito de catálogo:** 1 em cada 3 pedidos a atender contém um produto inativo. É preciso definir uma política (entregar, substituir ou cancelar com reembolso) e entender o significado de `ativo` (descontinuado ou pausado), informação que a base não traz.
+
+**Recomendação:** (1) concentrar o plano de recuperação em separação e expedição, já que há produto para 96,6% dos pedidos; (2) repor 16 unidades do Guarda-Roupa 4 Portas; (3) definir a política para os 66 pedidos com produto inativo; (4) vincular o status "em separação" à reserva de estoque.
+
+## Como reproduzir (ordem de execução)
+
+1. Criar o banco `ecommerce_logistica` e executar `data/raw/dados_ecommerce_sql.sql`.
+2. Executar, nesta ordem, os scripts da pasta `sql/`: `01` (auditoria), `02` (camada analítica) e depois `03` a `10` (um por problema de negócio).
+3. O script `02` recria as views `analytics.vw_parametros` e `analytics.vw_pedidos_logistica`. Como usa `DROP ... CASCADE`, reexecutá-lo remove também `analytics.vw_alocacao_estoque`, que é recriada ao rodar o script `10`.
+4. Todos os scripts foram testados em um banco limpo, em sequência e sem erros (PostgreSQL 16).
+
+**Objetos criados no schema `analytics`:** `vw_parametros` (data de referência), `vw_pedidos_logistica` (1 linha por pedido, com métricas e flags) e `vw_alocacao_estoque` (1 linha por item a atender, com alocação FIFO).
+
 ## Glossário técnico (conceitos usados, base para o roteiro de entrevista)
 
 - **Coorte:** grupo de itens com a mesma origem (ex.: pedidos de um mesmo mês), acompanhado até o desfecho.
@@ -317,6 +369,10 @@ Validação: 517 linhas e 517 pedidos distintos (sem duplicação por JOIN). A s
 - **Caixa vs. carteira:** caixa é o dinheiro efetivamente recebido (pagamento aprovado); carteira é o valor dos pedidos, que inclui promessas ainda sem entrega ou sem pagamento.
 - **Passivo com cliente:** obrigação de entregar o produto ou devolver o dinheiro.
 - **Chargeback (contestação):** o cliente contesta a cobrança no cartão; o prazo varia por bandeira e emissor.
+- **Análise de sensibilidade (cenários):** repetir a análise com premissas diferentes para verificar se a conclusão se mantém.
+- **Cobertura de estoque:** estoque ÷ demanda. Abaixo de 1, o estoque não cobre a demanda.
+- **Alocação FIFO (primeiro que entra, primeiro que sai):** o estoque é distribuído aos pedidos mais antigos primeiro; implementada com soma acumulada (`SUM() OVER (PARTITION BY ... ORDER BY ...)`).
+- **Idempotência e dependência entre views:** um script idempotente pode ser reexecutado sem erro; `DROP ... CASCADE` remove também os objetos dependentes, que precisam ser recriados.
 
 ## Limitações e observações sobre o dado
 
@@ -329,8 +385,8 @@ Validação: 517 linhas e 517 pedidos distintos (sem duplicação por JOIN). A s
 
 ## Próximas etapas (plano até o final do projeto)
 
-### Fase A: fechar os problemas em SQL
-- **Problema 8: Estoque vs. demanda em aberto.** Se destravássemos o backlog hoje, haveria produto? Demanda dos pedidos em andamento por produto e categoria vs. `produtos.estoque`, cobertura, produtos inativos em pedidos abertos.
+### Fase A: problemas em SQL (concluída)
+- Problemas 1 a 8 concluídos, com scripts reproduzíveis e testados em banco limpo.
 
 ### Fase B: Python
 - Ambiente (`requirements.txt`, `.env`), conexão com o PostgreSQL (SQLAlchemy + psycopg2), carga da view em pandas.
