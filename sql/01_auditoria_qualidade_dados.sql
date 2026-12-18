@@ -1,7 +1,11 @@
--- =====================================================
+-- =====================================================================
 -- 01 | AUDITORIA DE QUALIDADE DE DADOS
--- Projeto: Análise de Operações Logísticas (E-commerce)
--- =====================================================
+-- Projeto : Análise de Operações Logísticas (E-commerce)
+-- Objetivo: medir inconsistências no dado bruto (schema public) ANTES de
+--           qualquer transformação. O dado bruto nunca é alterado.
+-- Resultado esperado: 9 checks com 0 ocorrências; check 03 = 4; 06 = 87;
+--           12 = 17; 13 = 50; 14 = 35 (informativo).
+-- =====================================================================
 WITH itens AS (
     SELECT pedido_id, SUM(quantidade * preco_unitario) AS soma_itens
     FROM itens_pedido
