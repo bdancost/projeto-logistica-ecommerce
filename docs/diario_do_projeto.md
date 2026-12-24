@@ -341,12 +341,80 @@ Validação: 517 linhas e 517 pedidos distintos (sem duplicação por JOIN). A s
 
 **Recomendação:** (1) concentrar o plano de recuperação em separação e expedição, já que há produto para 96,6% dos pedidos; (2) repor 16 unidades do Guarda-Roupa 4 Portas; (3) definir a política para os 66 pedidos com produto inativo; (4) vincular o status "em separação" à reserva de estoque.
 
+## Etapa 5: Python (Fase B)
+
+### 5.1 Ambiente, conexão e validação da carga (`python/notebooks/01_conexao_e_validacao.ipynb`)
+
+**Estrutura adicionada ao repositório:**
+
+```
+projeto-logistica-ecommerce/
+├── .env.example                  (modelo das credenciais; o .env real nunca é versionado)
+├── python/
+│   ├── requirements.txt
+│   ├── src/
+│   │   ├── conexao.py            (engine do SQLAlchemy e função consultar)
+│   │   └── dados.py              (carregar_pedidos: leitura e tipagem da view mestre)
+│   └── notebooks/
+│       ├── 01_conexao_e_validacao.ipynb
+│       └── 02_problema_09_atraso_vs_avaliacoes.ipynb
+└── docs/img/                     (gráficos gerados pelos notebooks)
+```
+
+**Decisões técnicas:**
+- **Ambiente virtual (`.venv`)** para isolar as dependências do projeto, e `requirements.txt` com versões mínimas para reprodutibilidade.
+- **Credenciais em `.env`** (lido com `python-dotenv`), nunca no código. O repositório versiona só o `.env.example`.
+- **`URL.create` do SQLAlchemy** para montar a conexão, o que trata corretamente senhas com caracteres especiais.
+- **`client_encoding=utf8` na conexão**, para evitar problemas de acentuação (comuns em bancos Windows).
+- **Código reutilizável em `src/`** (conexão e carga), e análise em notebooks: separar infraestrutura de análise facilita testes e manutenção.
+- **Tipagem na carga:** datas viram `datetime64`; as colunas `flag_*` viram o tipo `boolean` do pandas, que aceita nulos (ex.: `flag_atrasado` é nulo para pedidos não entregues).
+- **Reconciliação Python x SQL:** 12 totais conferidos com `assert` (517 pedidos, 88 entregues, 81 cancelados, 348 em andamento, 39 no prazo, 49 atrasados, 338 vencidos e as 5 flags de qualidade) mais o valor total de R$ 11.141.237,50.
+- O Problema 1 foi reproduzido em pandas (SLA tradicional 44,3% e SLA real 9,2%), com a tabela de equivalência SQL x pandas (`WHERE` x filtro booleano, `FILTER` x `.sum()`, `CASE` x `np.select`, `GROUP BY` x `.groupby`).
+
+### 5.2 Problema 9: O atraso afeta a nota das avaliações? (`python/notebooks/02_problema_09_atraso_vs_avaliacoes.ipynb`)
+
+**Pergunta:** clientes que enfrentam atrasos avaliam pior os produtos?
+
+**Decisões metodológicas:**
+- **Vínculo direto avaliação-pedido não existe** (`avaliacoes` não tem `pedido_id`). Testamos o vínculo mais forte possível: o mesmo cliente ter comprado o mesmo produto. Só **13 de 150 avaliações (8,7%)** têm essa compra, e apenas **2** com pedido entregue. Conclusão: a análise precisa ser feita no **nível do cliente**.
+- **Experiência logística do cliente** em 4 grupos mutuamente exclusivos: A (recebeu pedido com atraso, 24 avaliações), B (recebeu, todos no prazo, 11), C (sem entrega, com pedido vencido, 77) e D (sem entrega nem pedido vencido, 38).
+- **Testes não paramétricos** (notas de 1 a 5 são ordinais e os grupos são pequenos): Kruskal-Wallis (4 grupos), Mann-Whitney (A vs. B), correlação de Spearman (atraso médio x nota).
+- **Bootstrap** (10.000 reamostragens, semente fixa) para o intervalo de confiança da diferença de médias.
+- **Análise de poder estatístico:** com 24 e 11 avaliações, o menor efeito detectável (80% de poder, 5% de significância) é de 1,48 ponto.
+- **Verificação de qualidade:** teste qui-quadrado de aderência da distribuição das notas à uniforme.
+
+**Resultados:**
+
+| Grupo | Avaliações | Nota média | Mediana | Desvio-padrão |
+|---|---|---|---|---|
+| A. Recebeu pedido com atraso | 24 | 3,12 | 3,5 | 1,54 |
+| B. Recebeu, todos no prazo | 11 | 3,09 | 3,0 | 1,30 |
+| C. Sem entrega, pedido vencido | 77 | 2,97 | 3,0 | 1,48 |
+| D. Sem entrega nem pedido vencido | 38 | 2,87 | 3,0 | 1,44 |
+
+| Teste | Estatística | p-valor | Leitura |
+|---|---|---|---|
+| Kruskal-Wallis (4 grupos) | 0,47 | 0,925 | Sem diferença |
+| Mann-Whitney (A vs. B) | 137,5 | 0,856 | Sem diferença |
+| Spearman (atraso médio x nota, n = 35) | 0,177 | 0,309 | Sem diferença |
+
+Diferença de médias (A - B): +0,03 ponto, IC 95% por bootstrap [-0,91; +1,00]. Distribuição das notas: 31, 33, 27, 26 e 33 avaliações para as notas de 1 a 5 (qui-quadrado = 1,47, p = 0,833, compatível com uma distribuição uniforme).
+
+**Insights:**
+1. **Não há evidência de que o atraso afete a nota.** A diferença entre os grupos é compatível com o acaso e o IC de 95% inclui o zero.
+2. **O resultado tem baixo poder:** só diferenças de ~1,5 ponto seriam detectáveis. A formulação correta é "não encontramos evidência", e não "o atraso não importa".
+3. **Problema de qualidade de dados:** 91% das avaliações não correspondem a uma compra do mesmo produto pelo mesmo cliente, e as notas seguem uma distribuição uniforme, o que reduz o valor informativo das avaliações.
+4. **Recomendação:** vincular a avaliação ao `pedido_id` e permitir avaliar somente produtos comprados e entregues.
+
+**Gráficos gerados:** `docs/img/p01_carteira_por_situacao.png`, `docs/img/p09_nota_por_experiencia_logistica.png` e `docs/img/p09_distribuicao_das_notas.png`.
+
 ## Como reproduzir (ordem de execução)
 
 1. Criar o banco `ecommerce_logistica` e executar `data/raw/dados_ecommerce_sql.sql`.
 2. Executar, nesta ordem, os scripts da pasta `sql/`: `01` (auditoria), `02` (camada analítica) e depois `03` a `10` (um por problema de negócio).
 3. O script `02` recria as views `analytics.vw_parametros` e `analytics.vw_pedidos_logistica`. Como usa `DROP ... CASCADE`, reexecutá-lo remove também `analytics.vw_alocacao_estoque`, que é recriada ao rodar o script `10`.
 4. Todos os scripts foram testados em um banco limpo, em sequência e sem erros (PostgreSQL 16).
+5. Python: criar o ambiente virtual (`python3 -m venv .venv`), instalar `pip install -r python/requirements.txt`, copiar `.env.example` para `.env` com as credenciais e executar os notebooks de `python/notebooks/` em ordem.
 
 **Objetos criados no schema `analytics`:** `vw_parametros` (data de referência), `vw_pedidos_logistica` (1 linha por pedido, com métricas e flags) e `vw_alocacao_estoque` (1 linha por item a atender, com alocação FIFO).
 
@@ -373,12 +441,20 @@ Validação: 517 linhas e 517 pedidos distintos (sem duplicação por JOIN). A s
 - **Cobertura de estoque:** estoque ÷ demanda. Abaixo de 1, o estoque não cobre a demanda.
 - **Alocação FIFO (primeiro que entra, primeiro que sai):** o estoque é distribuído aos pedidos mais antigos primeiro; implementada com soma acumulada (`SUM() OVER (PARTITION BY ... ORDER BY ...)`).
 - **Idempotência e dependência entre views:** um script idempotente pode ser reexecutado sem erro; `DROP ... CASCADE` remove também os objetos dependentes, que precisam ser recriados.
+- **Engine (SQLAlchemy):** objeto que gerencia a conexão com o banco; o pandas usa o engine para ler o resultado de consultas em DataFrames.
+- **Variáveis de ambiente e `.env`:** forma de manter credenciais fora do código e do repositório.
+- **Tipo `boolean` do pandas:** versão da coluna booleana que aceita valores nulos (diferente de `bool`).
+- **Testes não paramétricos (Kruskal-Wallis, Mann-Whitney, Spearman):** não exigem distribuição normal; adequados para notas ordinais e amostras pequenas.
+- **p-valor:** probabilidade de observar uma diferença tão grande quanto a encontrada se, na verdade, não houvesse relação; acima de 0,05, a diferença é compatível com o acaso.
+- **Bootstrap:** estimar a incerteza de uma estatística reamostrando os dados (com reposição) milhares de vezes.
+- **Poder estatístico e MDE (menor efeito detectável):** capacidade de um teste detectar um efeito real; com amostras pequenas, só efeitos grandes aparecem.
+- **Resultado nulo:** "não encontramos evidência" não equivale a "o efeito não existe".
 
 ## Limitações e observações sobre o dado
 
 - **Sem custo logístico real:** impede análise de margem de frete.
 - **Sem transportadora, centro de distribuição, peso ou data de despacho:** limita a análise de causas operacionais.
-- **`avaliacoes` não tem `pedido_id`:** a relação entre atraso e satisfação só pode ser medida no nível do cliente.
+- **`avaliacoes` não tem `pedido_id`:** a relação entre atraso e satisfação só pode ser medida no nível do cliente. Além disso, apenas 8,7% das avaliações têm uma compra do mesmo produto pelo mesmo cliente e as notas seguem uma distribuição uniforme.
 - **Sem data de cancelamento:** não é possível comprovar a ordem dos eventos entre pagamento e cancelamento.
 - **Amostra pequena de entregas (88):** análises por estado exigem cautela, por isso usamos região e testes de sinal vs. ruído.
 - **Natureza do dataset:** o ticket médio de R$ 21,5 mil e o frete aproximadamente uniforme sugerem dados fictícios (gerados para fins didáticos). O README deve declarar isso de forma transparente: o objetivo do projeto é demonstrar **método analítico**, e os números não representam uma operação real.
@@ -388,12 +464,11 @@ Validação: 517 linhas e 517 pedidos distintos (sem duplicação por JOIN). A s
 ### Fase A: problemas em SQL (concluída)
 - Problemas 1 a 8 concluídos, com scripts reproduzíveis e testados em banco limpo.
 
-### Fase B: Python
-- Ambiente (`requirements.txt`, `.env`), conexão com o PostgreSQL (SQLAlchemy + psycopg2), carga da view em pandas.
-- **Problema 9:** atraso vs. avaliações (nível cliente).
-- **Problema 10:** distribuição de prazos e outliers.
-- **Problema 11 (opcional):** modelo simples de previsão de atraso, com foco nas limitações da amostra.
-- Notebooks documentados e figuras exportadas para o README.
+### Fase B: Python (em andamento)
+- Concluído: ambiente, conexão, carga e validação (notebook 01) e Problema 9 (notebook 02).
+- **Problema 10 (escopo revisado):** análise de sobrevivência (Kaplan-Meier) do tempo de entrega. Os pedidos ainda não entregues entram como observações censuradas, tratando com rigor estatístico o viés de sobrevivência identificado no Problema 1. Complementa-se com a distribuição dos prazos e a detecção de outliers (IQR).
+- **Problema 11 (modelo preditivo de atraso): cortado.** Com apenas 88 entregas e variáveis sem relação com o atraso (ver Problemas 2 e 6), um modelo preditivo seria fraco e pouco defensável. A decisão de corte fica registrada como decisão de projeto.
+- Figuras exportadas para o README.
 
 ### Fase C: Looker Studio
 - Decidir a forma de conexão (CSV/Google Sheets ou PostgreSQL na nuvem).
@@ -410,3 +485,11 @@ Validação: 517 linhas e 517 pedidos distintos (sem duplicação por JOIN). A s
 - Checklist de qualidade (reprodutibilidade, links, ortografia, números reconciliados).
 - Releases/tags no GitHub, tópicos, descrição e fixação no perfil.
 - Pitch de 2 minutos e roteiro de apresentação.
+
+### Fase F: diferenciais profissionais (após o núcleo)
+1. **Reprodutibilidade com Docker:** `docker compose up` sobe um PostgreSQL com os scripts carregados.
+2. **Testes automatizados (pytest):** a reconciliação com o SQL e a auditoria de dados viram testes.
+3. **CI no GitHub Actions:** a cada push, sobe o banco, roda os scripts 01 a 10 e os testes, com selo no README.
+4. **Fase de eventos tardios (opcional):** tabela de eventos simulada, com rótulo explícito de simulação, e cálculo de SLA idempotente por partição.
+5. **Memo executivo de uma página** com a recomendação priorizada.
+6. **Documentação em camadas:** README, dicionário de dados, registro de decisões, guia de entrevista e diagrama de arquitetura.
