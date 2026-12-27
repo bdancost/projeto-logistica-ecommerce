@@ -357,7 +357,9 @@ projeto-logistica-ecommerce/
 │   │   └── dados.py              (carregar_pedidos: leitura e tipagem da view mestre)
 │   └── notebooks/
 │       ├── 01_conexao_e_validacao.ipynb
-│       └── 02_problema_09_atraso_vs_avaliacoes.ipynb
+│       ├── 02_problema_09_atraso_vs_avaliacoes.ipynb
+│       ├── 03_graficos_para_o_readme.ipynb
+│       └── 04_problema_10_sobrevivencia_kaplan_meier.ipynb
 └── docs/img/                     (gráficos gerados pelos notebooks)
 ```
 
@@ -408,6 +410,56 @@ Diferença de médias (A - B): +0,03 ponto, IC 95% por bootstrap [-0,91; +1,00].
 
 **Gráficos gerados:** `docs/img/p01_carteira_por_situacao.png`, `docs/img/p09_nota_por_experiencia_logistica.png` e `docs/img/p09_distribuicao_das_notas.png`.
 
+### 5.3 Problema 10: Quanto tempo leva, de fato, para um pedido ser entregue? (`python/notebooks/04_problema_10_sobrevivencia_kaplan_meier.ipynb`)
+
+**Pergunta:** qual a probabilidade de um pedido ser entregue, e em quanto tempo?
+
+**O problema da média simples:** o prazo médio dos pedidos entregues (~11 dias) só considera quem chegou ao fim e ignora os 352 pedidos ainda abertos. É o viés de sobrevivência do Problema 1, agora tratado com a técnica estatística apropriada.
+
+**Decisões metodológicas:**
+- **Análise de sobrevivência (Kaplan-Meier):** mede "tempo até um evento" quando parte das observações ainda não teve o evento. O evento é a entrega; os pedidos ainda abertos são **observações censuradas** (sabemos que levaram pelo menos X dias).
+- **Base:** 436 pedidos não cancelados (84 eventos e 352 censurados). Cancelados ficam fora porque não há data de cancelamento. As 4 entregas com data posterior à extração entram como censuradas, pois na data de referência ainda não tinham ocorrido.
+- **Duração:** para entregues, dias do pedido até a entrega; para abertos, dias do pedido até a data de referência (lida de `analytics.vw_parametros`, fonte única).
+- **Estimador implementado do zero** (pandas e numpy), com intervalo de confiança de 95% pela fórmula de Greenwood. Validado em ambiente de teste contra a biblioteca `lifelines`, com diferença máxima de 1e-15 na curva.
+- **SLA ajustado por censura:** o mesmo estimador, com o tempo medido em relação ao prazo prometido.
+- **Comparação por região:** curvas separadas e teste qui-quadrado de independência (menor contagem esperada de 10,2, acima do mínimo de 5).
+
+**Resultados:**
+
+| Dia | % acumulado entregue | IC de 95% |
+|---|---|---|
+| 5 | 5,1% | 3,0% a 7,2% |
+| 10 | 8,6% | 6,0% a 11,3% |
+| 15 | 13,9% | 10,6% a 17,2% |
+| 20 em diante | **20,0%** | 16,2% a 23,8% |
+
+| Tolerância após o prazo prometido | % entregue | IC de 95% |
+|---|---|---|
+| 0 dias (SLA real) | 9,1% | 6,4% a 11,8% |
+| 7 dias | 15,6% | 12,1% a 19,0% |
+| 14 dias | 19,2% | 15,5% a 23,0% |
+
+| Região | Pedidos | Entregues | % entregue |
+|---|---|---|---|
+| Norte | 100 | 27 | 27,0% |
+| Sul | 53 | 11 | 20,8% |
+| Sudeste | 63 | 12 | 19,0% |
+| Nordeste | 153 | 28 | 18,3% |
+| Centro-Oeste | 67 | 6 | 9,0% |
+
+Teste qui-quadrado entre regiões: 8,59 com 4 graus de liberdade, p = 0,072. Distribuição dos prazos dos 84 pedidos entregues: mínimo 2 dias, mediana 12, máximo 20, nenhum outlier pelo método IQR (limite superior de 32,5 dias).
+
+**Insights:**
+1. **A média de ~11 dias é uma ilusão.** Com a censura tratada corretamente, só 20,0% dos pedidos chegam a ser entregues, e a mediana do tempo até a entrega não existe (a curva nunca passa de 20%).
+2. **Existe um "ponto sem volta" aos 20 dias.** Todas as 84 entregas ocorreram entre 2 e 20 dias; dos 325 pedidos que passaram desse ponto sem entrega, nenhum foi entregue depois, com até 363 dias de observação.
+3. **O SLA real estimado por Kaplan-Meier (9,1%) confirma o SQL (9,2%)**, agora com intervalo de confiança.
+4. **As regiões não se distinguem de forma conclusiva** (p = 0,072): o Norte parece melhor e o Centro-Oeste pior, mas a diferença é compatível com o acaso, o que reforça o diagnóstico de problema sistêmico.
+5. **Recomendação:** tratar como risco crítico todo pedido que passar de 20 dias sem entrega, com escalonamento imediato, pois os dados mostram que esperar mais não resolve.
+
+**Limitações:** cancelados excluídos (sem data de cancelamento); o Kaplan-Meier supõe que a censura não depende do risco de entrega, o que é plausível aqui, pois ela é determinada apenas pela data do pedido; o p-valor de 0,072 é inconclusivo, e não prova ausência de diferença regional.
+
+**Gráficos:** `docs/img/p10_curva_kaplan_meier.png` e `docs/img/p10_curvas_por_regiao.png`.
+
 ## Como reproduzir (ordem de execução)
 
 1. Criar o banco `ecommerce_logistica` e executar `data/raw/dados_ecommerce_sql.sql`.
@@ -449,6 +501,11 @@ Diferença de médias (A - B): +0,03 ponto, IC 95% por bootstrap [-0,91; +1,00].
 - **Bootstrap:** estimar a incerteza de uma estatística reamostrando os dados (com reposição) milhares de vezes.
 - **Poder estatístico e MDE (menor efeito detectável):** capacidade de um teste detectar um efeito real; com amostras pequenas, só efeitos grandes aparecem.
 - **Resultado nulo:** "não encontramos evidência" não equivale a "o efeito não existe".
+- **Análise de sobrevivência:** conjunto de técnicas para medir o tempo até um evento (aqui, a entrega) quando parte das observações ainda não teve o evento.
+- **Censura (à direita):** observação em que só sabemos que o evento não ocorreu até o fim do acompanhamento (pedido ainda aberto). Descartá-las produz viés de sobrevivência.
+- **Estimador de Kaplan-Meier:** estima a probabilidade de "ainda não ter tido o evento" ao longo do tempo, tratando a censura corretamente; a curva é uma escada.
+- **Fórmula de Greenwood:** estima a variância do Kaplan-Meier e permite construir o intervalo de confiança da curva.
+- **Qui-quadrado de independência:** testa se duas variáveis categóricas (região e entrega) estão associadas; exige contagem esperada de pelo menos 5 por célula.
 
 ## Limitações e observações sobre o dado
 
@@ -461,35 +518,18 @@ Diferença de médias (A - B): +0,03 ponto, IC 95% por bootstrap [-0,91; +1,00].
 
 ## Próximas etapas (plano até o final do projeto)
 
-### Fase A: problemas em SQL (concluída)
-- Problemas 1 a 8 concluídos, com scripts reproduzíveis e testados em banco limpo.
+Cada "dia" é uma sessão de trabalho. O núcleo analítico (SQL e Python) está concluído; o que falta é a comunicação (dashboard), a engenharia (testes, Docker e CI) e a documentação.
 
-### Fase B: Python (em andamento)
-- Concluído: ambiente, conexão, carga e validação (notebook 01) e Problema 9 (notebook 02).
-- **Problema 10 (escopo revisado):** análise de sobrevivência (Kaplan-Meier) do tempo de entrega. Os pedidos ainda não entregues entram como observações censuradas, tratando com rigor estatístico o viés de sobrevivência identificado no Problema 1. Complementa-se com a distribuição dos prazos e a detecção de outliers (IQR).
-- **Problema 11 (modelo preditivo de atraso): cortado.** Com apenas 88 entregas e variáveis sem relação com o atraso (ver Problemas 2 e 6), um modelo preditivo seria fraco e pouco defensável. A decisão de corte fica registrada como decisão de projeto.
-- Figuras exportadas para o README.
+| Dia | Foco | Entrega | Pronto quando |
+|---|---|---|---|
+| 1 | Looker Studio: preparar os dados e decidir a conexão | Views e/ou CSVs exportados, com modelo de dados do dashboard definido | Os números do Looker batem com o SQL em 3 indicadores de teste |
+| 2 | Looker Studio: construir as 3 páginas | Dashboard publicado (visão executiva, geografia, backlog e plano de ação) | Link público no README e prints em `docs/img/` |
+| 3 | Testes automatizados (pytest) | A reconciliação com o SQL e a auditoria de qualidade viram testes | `pytest` passa localmente |
+| 4 | Docker Compose | `docker compose up` sobe o PostgreSQL com os scripts 01 a 10 carregados | Uma pessoa sem o projeto roda tudo seguindo o README |
+| 5 | Integração contínua (GitHub Actions) | A cada push, sobe o banco, roda os scripts e os testes | Selo verde no README |
+| 6 | Documentação em camadas | Dicionário de dados, registro de decisões de projeto, glossário e diagrama do modelo de dados | Todos os documentos linkados no README |
+| 7 | Guia de entrevista, memo executivo e revisão final | Perguntas e respostas por problema; memo de 1 página; checklist final | Projeto publicado como versão 1.0, com texto de divulgação |
 
-### Fase C: Looker Studio
-- Decidir a forma de conexão (CSV/Google Sheets ou PostgreSQL na nuvem).
-- Três páginas: visão executiva, geografia e backlog/plano de ação.
-- Prints e link público no README.
+**Opcional, depois do núcleo:** fase de eventos tardios, com tabela de eventos simulada (com rótulo explícito de simulação) e SLA idempotente por partição, que responde na prática à pergunta de arquitetura sobre reprocessamento.
 
-### Fase D: documentação final (prioridade máxima)
-- `README.md` completo (contexto, perguntas, arquitetura, insights, como reproduzir).
-- `docs/dicionario_de_dados.md`, `docs/qualidade_dos_dados.md`, `docs/metodologia_estatistica.md`, `docs/catalogo_de_insights.md`, `docs/decisoes_de_projeto.md`, `docs/glossario.md`.
-- `docs/guia_de_entrevista.md`: perguntas e respostas por problema, para estudo.
-- Diagramas: modelo entidade-relacionamento e arquitetura (raw → analytics → dashboard).
-
-### Fase E: revisão e publicação
-- Checklist de qualidade (reprodutibilidade, links, ortografia, números reconciliados).
-- Releases/tags no GitHub, tópicos, descrição e fixação no perfil.
-- Pitch de 2 minutos e roteiro de apresentação.
-
-### Fase F: diferenciais profissionais (após o núcleo)
-1. **Reprodutibilidade com Docker:** `docker compose up` sobe um PostgreSQL com os scripts carregados.
-2. **Testes automatizados (pytest):** a reconciliação com o SQL e a auditoria de dados viram testes.
-3. **CI no GitHub Actions:** a cada push, sobe o banco, roda os scripts 01 a 10 e os testes, com selo no README.
-4. **Fase de eventos tardios (opcional):** tabela de eventos simulada, com rótulo explícito de simulação, e cálculo de SLA idempotente por partição.
-5. **Memo executivo de uma página** com a recomendação priorizada.
-6. **Documentação em camadas:** README, dicionário de dados, registro de decisões, guia de entrevista e diagrama de arquitetura.
+**Decisões de escopo já tomadas:** o Problema 11 (modelo preditivo de atraso) foi cortado por falta de amostra (88 entregas) e de variáveis explicativas (ver Problemas 2 e 6), e o Problema 10 passou a usar análise de sobrevivência.
