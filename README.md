@@ -21,6 +21,7 @@ A operação **promete, mas não entrega**, e o problema é mais grave do que o 
 - **Só 16,7% do valor dos pedidos virou receita entregue.** R$ 5,81 mi já foram pagos pelos clientes e não foram entregues.
 - **O problema é de processo, e não de região nem de estoque.** O backlog é proporcional ao volume em todas as regiões, e 96,6% dos pedidos em aberto poderiam sair hoje com o estoque atual.
 - **A operação entrega cerca de 1 a cada 5 pedidos que recebe.** O backlog cresce todo mês e chega a 352 pedidos.
+- **A média de ~11 dias de entrega é uma ilusão.** Com análise de sobrevivência, só 20% dos pedidos chegam a ser entregues, e todos nos primeiros 20 dias: quem passa disso não é entregue depois.
 
 ![SLA tradicional vs SLA real](docs/img/p01_sla_tradicional_vs_real.png)
 
@@ -28,17 +29,18 @@ A operação **promete, mas não entrega**, e o problema é mais grave do que o 
 
 ## Perguntas de negócio e respostas
 
-| #   | Pergunta                              | Resposta                                                                                                      | Onde                                                                                                      |
-| --- | ------------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
-| 1   | Estamos entregando o que prometemos?  | **Não.** SLA real de 9,2% (tradicional: 44,3%)                                                                | [`03_problema_01_sla.sql`](sql/03_problema_01_sla.sql)                                                    |
-| 2   | O problema é regional?                | **Sistêmico.** Exposição proporcional ao volume; exceção no Centro-Oeste (MS) e Tocantins sem nenhuma entrega | [`04_problema_02_regiao_estado.sql`](sql/04_problema_02_regiao_estado.sql)                                |
-| 3   | Está piorando com o tempo?            | **Não, é estrutural.** Backlog cresce ~30 pedidos por mês                                                     | [`05_problema_03_tendencia_mensal.sql`](sql/05_problema_03_tendencia_mensal.sql)                          |
-| 4   | Onde o backlog está parado?           | **Em todas as etapas.** 77% tem mais de 90 dias                                                               | [`06_problema_04_aging_backlog.sql`](sql/06_problema_04_aging_backlog.sql)                                |
-| 5   | Por que cancelamos?                   | **Pagamento.** Região, método, valor e frete são ruído                                                        | [`07_problema_05_cancelamentos.sql`](sql/07_problema_05_cancelamentos.sql)                                |
-| 6   | O frete é coerente?                   | **Não acompanha nenhuma variável** e pesa 0,118% do faturamento                                               | [`08_problema_06_frete.sql`](sql/08_problema_06_frete.sql)                                                |
-| 7   | Quanto dinheiro está em risco?        | **R$ 6,18 mi** de obrigação com clientes                                                                      | [`09_problema_07_exposicao_financeira.sql`](sql/09_problema_07_exposicao_financeira.sql)                  |
-| 8   | Falta estoque?                        | **Não.** 96,6% dos pedidos são atendíveis                                                                     | [`10_problema_08_estoque_vs_demanda.sql`](sql/10_problema_08_estoque_vs_demanda.sql)                      |
-| 9   | O atraso afeta a nota das avaliações? | **Sem evidência**, com baixo poder estatístico                                                                | [`02_problema_09_atraso_vs_avaliacoes.ipynb`](python/notebooks/02_problema_09_atraso_vs_avaliacoes.ipynb) |
+| #   | Pergunta                                                 | Resposta                                                                                                      | Onde                                                                                                                  |
+| --- | -------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 1   | Estamos entregando o que prometemos?                     | **Não.** SLA real de 9,2% (tradicional: 44,3%)                                                                | [`03_problema_01_sla.sql`](sql/03_problema_01_sla.sql)                                                                |
+| 2   | O problema é regional?                                   | **Sistêmico.** Exposição proporcional ao volume; exceção no Centro-Oeste (MS) e Tocantins sem nenhuma entrega | [`04_problema_02_regiao_estado.sql`](sql/04_problema_02_regiao_estado.sql)                                            |
+| 3   | Está piorando com o tempo?                               | **Não, é estrutural.** Backlog cresce ~30 pedidos por mês                                                     | [`05_problema_03_tendencia_mensal.sql`](sql/05_problema_03_tendencia_mensal.sql)                                      |
+| 4   | Onde o backlog está parado?                              | **Em todas as etapas.** 77% tem mais de 90 dias                                                               | [`06_problema_04_aging_backlog.sql`](sql/06_problema_04_aging_backlog.sql)                                            |
+| 5   | Por que cancelamos?                                      | **Pagamento.** Região, método, valor e frete são ruído                                                        | [`07_problema_05_cancelamentos.sql`](sql/07_problema_05_cancelamentos.sql)                                            |
+| 6   | O frete é coerente?                                      | **Não acompanha nenhuma variável** e pesa 0,118% do faturamento                                               | [`08_problema_06_frete.sql`](sql/08_problema_06_frete.sql)                                                            |
+| 7   | Quanto dinheiro está em risco?                           | **R$ 6,18 mi** de obrigação com clientes                                                                      | [`09_problema_07_exposicao_financeira.sql`](sql/09_problema_07_exposicao_financeira.sql)                              |
+| 8   | Falta estoque?                                           | **Não.** 96,6% dos pedidos são atendíveis                                                                     | [`10_problema_08_estoque_vs_demanda.sql`](sql/10_problema_08_estoque_vs_demanda.sql)                                  |
+| 9   | O atraso afeta a nota das avaliações?                    | **Sem evidência**, com baixo poder estatístico                                                                | [`02_problema_09_atraso_vs_avaliacoes.ipynb`](python/notebooks/02_problema_09_atraso_vs_avaliacoes.ipynb)             |
+| 10  | Quanto tempo leva, de fato, para um pedido ser entregue? | **Só 20% chegam a ser entregues**, todos em até 20 dias (Kaplan-Meier)                                        | [`04_problema_10_sobrevivencia_kaplan_meier.ipynb`](python/notebooks/04_problema_10_sobrevivencia_kaplan_meier.ipynb) |
 
 ---
 
@@ -78,6 +80,12 @@ Só 8,7% das avaliações têm uma compra do mesmo produto pelo mesmo cliente, e
 
 ![Nota por experiência logística](docs/img/p09_nota_por_experiencia_logistica.png)
 
+### 7. O prazo médio de entrega é uma ilusão (análise de sobrevivência)
+
+O prazo médio dos pedidos entregues (~11 dias) só considera quem chegou ao fim e ignora os 352 pedidos ainda abertos, o mesmo viés de sobrevivência do SLA. Com o estimador de Kaplan-Meier, que trata os pedidos abertos como observações censuradas, só **20,0% dos pedidos chegam a ser entregues** (IC de 95% entre 16% e 24%), e a mediana do tempo até a entrega não existe. Todas as 84 entregas ocorreram em até 20 dias, e nenhum dos 325 pedidos que passaram desse ponto foi entregue depois. O mesmo método estima o SLA real em 9,1% (IC de 6,4% a 11,8%), em linha com os 9,2% da contagem direta.
+
+![Curva de Kaplan-Meier](docs/img/p10_curva_kaplan_meier.png)
+
 ### Outras análises
 
 - **Região e estado:** índice de exposição entre 0,94 e 0,98 em quatro regiões; o Centro-Oeste foge (1,21), puxado por MS.
@@ -104,7 +112,7 @@ flowchart LR
 - **Regra de negócio em um lugar só.** As métricas ficam em views SQL (`vw_pedidos_logistica`), e o Python e o dashboard apenas consomem.
 - **Data de referência fixa** (`vw_parametros`) em vez de `CURRENT_DATE`, para os resultados serem reproduzíveis.
 - **Reconciliação entre ferramentas.** Os totais calculados em Python são comparados com os do SQL por `assert`.
-- **Rigor estatístico.** Testes não paramétricos para notas ordinais, bootstrap para a incerteza e análise de poder para interpretar resultados nulos.
+- **Rigor estatístico.** Testes não paramétricos para notas ordinais, bootstrap para a incerteza, análise de poder para interpretar resultados nulos e análise de sobrevivência para tratar pedidos ainda abertos.
 
 ---
 
@@ -125,7 +133,7 @@ projeto-logistica-ecommerce/
 ├── sql/                       01 auditoria, 02 camada analítica, 03 a 10 problemas de negócio
 ├── python/
 │   ├── src/                   conexão segura e carga dos dados
-│   ├── notebooks/             01 validação, 02 problema 9, 03 gráficos
+│   ├── notebooks/             01 validação, 02 problema 9, 03 gráficos, 04 sobrevivência
 │   └── requirements.txt
 ├── docs/
 │   ├── img/                   figuras das análises
@@ -166,7 +174,7 @@ projeto-logistica-ecommerce/
 - [x] Camada analítica (ETL em SQL)
 - [x] Problemas de negócio 1 a 8 (SQL)
 - [x] Conexão Python, reconciliação com o SQL e Problema 9
-- [ ] Problema 10: análise de sobrevivência (Kaplan-Meier) do tempo de entrega
+- [x] Problema 10: análise de sobrevivência (Kaplan-Meier) do tempo de entrega
 - [ ] Dashboard no Looker Studio
 - [ ] Testes automatizados e integração contínua
 - [ ] Reprodutibilidade com Docker
