@@ -130,7 +130,7 @@ flowchart LR
 ```
 projeto-logistica-ecommerce/
 ├── data/raw/                  script original do banco
-├── sql/                       01 auditoria, 02 camada analítica, 03 a 10 problemas de negócio
+├── sql/                       01 auditoria, 02 camada analítica, 03 a 10 problemas, 11 camada de BI
 ├── python/
 │   ├── src/                   conexão segura e carga dos dados
 │   ├── notebooks/             01 validação, 02 problema 9, 03 gráficos, 04 sobrevivência
@@ -147,7 +147,7 @@ projeto-logistica-ecommerce/
 ## Como reproduzir
 
 1. Criar um banco PostgreSQL e executar `data/raw/dados_ecommerce_sql.sql`.
-2. Executar, em ordem, os scripts de `sql/` (`01` a `10`).
+2. Executar, em ordem, os scripts de `sql/` (`01` a `11`).
 3. Criar o ambiente Python e instalar as dependências:
    ```bash
    python3 -m venv .venv

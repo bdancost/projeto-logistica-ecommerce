@@ -25,7 +25,8 @@ projeto-logistica-ecommerce/
 │   ├── 07_problema_05_cancelamentos.sql
 │   ├── 08_problema_06_frete.sql
 │   ├── 09_problema_07_exposicao_financeira.sql
-│   └── 10_problema_08_estoque_vs_demanda.sql
+│   ├── 10_problema_08_estoque_vs_demanda.sql
+│   └── 11_camada_bi.sql
 ├── python/
 ├── dashboard/
 ├── docs/
@@ -460,10 +461,36 @@ Teste qui-quadrado entre regiões: 8,59 com 4 graus de liberdade, p = 0,072. Dis
 
 **Gráficos:** `docs/img/p10_curva_kaplan_meier.png` e `docs/img/p10_curvas_por_regiao.png`.
 
+## Etapa 6: Camada de BI e Google Sheets (dia 1 do plano final)
+
+**Decisão de arquitetura:** o Looker Studio não enxerga o PostgreSQL local. A primeira versão do dashboard usa **Google Sheets como camada de entrega**: o banco gera tabelas prontas para BI, que são exportadas em CSV e importadas na planilha. Em um passo seguinte, o Python assume a exportação (reprodutível e versionada) e acrescenta as tabelas que só ele calcula, como a curva de Kaplan-Meier.
+
+**Novo schema `bi` (`sql/11_camada_bi.sql`).** Nenhuma regra nova foi criada: tudo deriva de `analytics.vw_pedidos_logistica` e `analytics.vw_alocacao_estoque`. Princípios de modelagem para BI:
+- **Um grão por tabela**, definido e documentado.
+- **Nomes em português, datas em formato ISO e flags numéricas (0/1)**: somar a flag conta pedidos e a média dá o percentual.
+- **Colunas de valor pré-calculadas** (`valor_aberto_vencido`, `valor_divida_entrega` etc.), para que os indicadores no Looker sejam somas e divisões simples, sem lógica escondida.
+- **Chave geográfica `uf_iso`** (ex.: `BR-SP`), usada pelo mapa do Looker Studio.
+- **Tabela de controle `kpis_executivos`**, derivada da própria fato: se o Looker e essa tabela divergirem, há erro.
+
+| View | Grão | Linhas | Uso no dashboard |
+|---|---|---|---|
+| `bi.fato_pedidos` | 1 por pedido | 517 | Fato principal: SLA, geografia, aging, triagem e mapa financeiro |
+| `bi.fluxo_mensal` | 1 por mês | 12 | Entradas, entregas e backlog acumulado |
+| `bi.fila_prioridade` | 1 por pedido pago e não entregue | 277 | Plano de ação, com os 10% maiores sinalizados (28 pedidos) |
+| `bi.estoque_cobertura` | 1 por produto | 50 | Cobertura de estoque e déficit |
+| `bi.kpis_executivos` | 1 linha | 1 | Indicadores de capa e tabela de controle |
+
+**Validação no banco (todas reconciliam com os problemas anteriores):** 517 pedidos e R$ 11.141.237,50; 88 entregues, 81 cancelados e 348 em andamento; SLA tradicional de 44,3% e SLA real de 9,2%; 338 pedidos vencidos e R$ 7.258.786,74 em valor vencido; dívida de entrega de R$ 5.807.108,00; reembolso devido de R$ 372.633,84; receita realizada de 16,7%; as 7 classes financeiras (88, 277, 17, 24, 40, 27 e 44 pedidos); backlog acumulado final de 352; fila crítica com 28 pedidos (23,7% do valor); estoque total de 13.141 unidades, demanda de 1.742 e déficit de 17.
+
+**Importação no Google Sheets:**
+- Planilha criada com **localidade "Estados Unidos"** antes da importação, para os decimais com ponto serem lidos como números. A formatação brasileira fica a cargo do relatório do Looker Studio.
+- Uma aba por view, com o mesmo nome. Nenhuma aba é editada à mão: qualquer correção é feita no SQL e reexportada.
+- Aba `conferencia` com fórmulas que comparam a planilha com os números esperados do SQL, com status OK ou ERRO.
+
 ## Como reproduzir (ordem de execução)
 
 1. Criar o banco `ecommerce_logistica` e executar `data/raw/dados_ecommerce_sql.sql`.
-2. Executar, nesta ordem, os scripts da pasta `sql/`: `01` (auditoria), `02` (camada analítica) e depois `03` a `10` (um por problema de negócio).
+2. Executar, nesta ordem, os scripts da pasta `sql/`: `01` (auditoria), `02` (camada analítica) e depois `03` a `10` (um por problema de negócio) e `11` (camada de BI, schema `bi`).
 3. O script `02` recria as views `analytics.vw_parametros` e `analytics.vw_pedidos_logistica`. Como usa `DROP ... CASCADE`, reexecutá-lo remove também `analytics.vw_alocacao_estoque`, que é recriada ao rodar o script `10`.
 4. Todos os scripts foram testados em um banco limpo, em sequência e sem erros (PostgreSQL 16).
 5. Python: criar o ambiente virtual (`python3 -m venv .venv`), instalar `pip install -r python/requirements.txt`, copiar `.env.example` para `.env` com as credenciais e executar os notebooks de `python/notebooks/` em ordem.
